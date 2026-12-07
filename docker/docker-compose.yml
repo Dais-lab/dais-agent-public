@@ -257,6 +257,11 @@ services:
     <<: *airflow-common
     container_name: dais-airflow-scheduler
     command: scheduler
+    environment:
+      <<: *airflow-common-env
+      # scheduler 자체 헬스 엔드포인트(:8974/health) 활성화.
+      # Infra Agent 가 webserver 응답 본문을 파싱하지 않고 scheduler 를 직접 점검하기 위함.
+      AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
     depends_on:
       airflow-init:
         condition: service_completed_successfully
@@ -292,6 +297,43 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    restart: unless-stopped
+    networks:
+      - dais_network
+
+  # ──────────────────────────────
+  # Docker socket proxy — 컨테이너 조회 전용 중계
+  # ──────────────────────────────
+  # Infra Agent 가 컨테이너 상태·종료 원인·로그를 읽어야 하지만, 소켓을 에이전트에
+  # 직접 마운트하면 호스트 docker 전체를 조작할 수 있는 권한을 주게 된다(read-only 위배).
+  # 소켓은 이 프록시만 가지고, 조회 엔드포인트만 통과시킨다. 쓰기(POST)는 전면 차단이라
+  # 에이전트가 뚫려도 컨테이너를 만들거나 지울 수 없다. 호스트 포트는 열지 않는다.
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: dais-docker-socket-proxy
+    environment:
+      CONTAINERS: 1   # 목록·inspect·logs 조회 허용
+      POST: 0         # 생성·삭제·재시작 등 상태 변경 전면 차단
+      EXEC: 0         # 컨테이너 내부 명령 실행 차단
+      IMAGES: 0
+      NETWORKS: 0
+      VOLUMES: 0
+      INFO: 0
+      SYSTEM: 0
+      SERVICES: 0
+      TASKS: 0
+      SWARM: 0
+      NODES: 0
+      SECRETS: 0
+      CONFIGS: 0
+      PLUGINS: 0
+      BUILD: 0
+      COMMIT: 0
+      AUTH: 0
+      DISTRIBUTION: 0
+      SESSION: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     restart: unless-stopped
     networks:
       - dais_network
@@ -383,16 +425,37 @@ services:
     environment:
       <<: *agent-common-env
       AGENT_NAME: infra_agent
+      # 컨테이너 조회는 프록시 경유(HTTP). 미설정 시 조회 기능만 비활성화된다.
+      DOCKER_API_BASE: http://docker-socket-proxy:2375
+    depends_on:
+      - docker-socket-proxy
     ports:
       - "8002:8000"
     healthcheck: *agent-healthcheck
 
+  # RAG(임베딩·리랭커) 때문에 공용 이미지가 아닌 전용 이미지를 쓴다.
+  # CPU 전용 torch — GPU 는 dais-llm 이 쓴다.
   correction-agent:
     <<: *agent-common
+    build:
+      context: ..
+      dockerfile: docker/agent-rag/Dockerfile
     container_name: dais-correction-agent
     environment:
       <<: *agent-common-env
       AGENT_NAME: correction_agent
+      # VectorDB — chroma.sqlite3 + UUID 폴더 + doc_metadata.json 은 한 세트다.
+      # 60MB 바이너리라 git 에 없다. scripts/build_vectordb.py 로 만든다.
+      VECTORDB_PATH: /opt/dais/vectordb
+      RAG_DEVICE: cpu
+      HF_HOME: /opt/dais/hf-cache
+    volumes:
+      - ../data:/opt/dais/data:rw
+      # ⚠️ ro 로 걸면 안 된다. Chroma 는 조회만 해도 sqlite 에 쓰기를 시도한다.
+      - correction_vectordb:/opt/dais/vectordb:rw
+      # 임베딩 2.2GB + 리랭커 2.2GB. 이미지에 굽지 않고 볼륨에 캐시한다.
+      # 없으면 컨테이너를 띄울 때마다 다시 받는다.
+      - correction_hf_cache:/opt/dais/hf-cache:rw
     ports:
       - "8003:8000"
     healthcheck: *agent-healthcheck
@@ -443,6 +506,10 @@ services:
 #  - ./airflow/dags       : 호스트 마운트 (코드 즉시 반영)
 # ──────────────────────────────
 volumes:
+  correction_vectordb:
+    name: dais_correction_vectordb
+  correction_hf_cache:
+    name: dais_correction_hf_cache
   postgres_data:
     name: dais_postgres_data
   minio_data:

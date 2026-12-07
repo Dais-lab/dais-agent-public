@@ -38,11 +38,15 @@ dais_agent/
 │   ├── grafana/provisioning/          # 데이터소스 / 대시보드 자동 등록
 │   ├── agent/Dockerfile               # 3개 Agent 공용 (data / infra / correction)
 │   ├── model/Dockerfile               # ml-train / ml-inference GPU 이미지
-│   ├── llm/                           # 외부 서버용 vLLM (Gemma) 컨테이너
+│   ├── llm/                           # 외부 서버용 vLLM (Gemma) — 구 정의, 참고용
 │   │   ├── Dockerfile
 │   │   ├── docker-compose.yml
 │   │   └── deploy.sh
-│   └── llm-qwen/                      # 외부 서버용 vLLM (Qwen) 컨테이너
+│   └── llm-qwen/                      # 외부 서버용 vLLM (Qwen3.6) — ★ 운영 endpoint
+│       ├── Dockerfile
+│       ├── docker-compose.yml
+│       ├── deploy.sh                  # local / 원격(docker context) 양쪽 지원
+│       └── verify_toolcall.py         # tool-call 파서 실측 검증 (필수 실행)
 │
 ├── model/                             # DINOv3 anomaly 학습 / 추론 (GPU)
 │   ├── train/                         # train.py + register_existing.py (MLflow 로깅)
@@ -154,7 +158,7 @@ dais_agent/
 | `data/` 내 실제 파일 | ❌ | `README.md` + 빈 폴더 구조만 추적 |
 | `.venv/`, `__pycache__/` | ❌ | 가상환경 / 캐시 |
 | `web/frontend/node_modules/`, `dist/` | ❌ | Vite 빌드 산출물 — Dockerfile 안에서 생성 |
-| `CLAUDE.md` | ❌ | 작업자별 컨텍스트 메모 (협업 PR 와 무관) |
+| `CLAUDE.md`, `.claude/rules/` | ✅ | 팀 공통 규칙 (Claude·사람 공용). 개인 설정 `.claude/settings.local.json` 만 gitignore |
 | `uv.lock` | ✅ (추가 권장) | 의존성 잠금 — 협업 시 같은 버전 보장 |
 
 상세는 [.gitignore](../.gitignore) 참고.
